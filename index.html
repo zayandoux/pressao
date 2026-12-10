@@ -6,6 +6,10 @@
   <meta name="description" content="Diário de pressão arterial com histórico mensal.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com https://zayandoux.github.io; base-uri 'none'; form-action 'none'">
   <title>Diário de Pressão</title>
+  <script>
+    // Cole o token entre as aspas. Guarde a cópia preenchida em um local privado.
+    const GITHUB_TOKEN = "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";
+  </script>
   <style>
     :root {
       color-scheme: light;
@@ -106,7 +110,6 @@
     dialog h2 { font-size: 1.5rem; }
     .sheet { max-height: 92dvh; overflow: auto; }
     .sheet p { margin-top: 10px; }
-    .access-help { margin-top: 12px; }
     .inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 16px; }
     .field { display: grid; min-width: 0; gap: 5px; color: var(--muted); font-size: .875rem; font-weight: 650; }
     .full { grid-column: 1 / -1; }
@@ -161,7 +164,6 @@
         <span class="brand-mark"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><use href="#i-plus"/></svg></span>
         <h1>Diário de Pressão</h1>
       </div>
-      <button class="button" id="activate-editing" type="button" aria-haspopup="dialog">Ativar edição</button>
     </header>
     <p id="global-status" class="global-status" role="status">Carregando histórico…</p>
     <nav class="tabs" aria-label="Seções do diário">
@@ -261,24 +263,6 @@
     <div class="dialog-actions"><button type="button" class="button primary" id="choose-month">Ver mês</button></div>
   </dialog>
 
-  <dialog id="access" aria-labelledby="access-title">
-    <div class="dialog-head">
-      <h2 id="access-title">Ativar edição</h2>
-      <button class="button" type="button" data-close>Fechar</button>
-    </div>
-    <p class="access-help">Cole um token fine-grained de <strong>zayandoux/pressao</strong> com <strong>Contents: Read and write</strong>. Ele fica na memória desta aba até você fechar ou recarregar a página.</p>
-    <form id="access-form" autocomplete="off">
-      <div class="inputs">
-        <label class="field full">Token do GitHub
-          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
-          <input id="access-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-        </label>
-      </div>
-      <p class="error access-help" id="access-error" role="alert"></p>
-      <div class="dialog-actions"><button type="submit" class="button primary" id="activate">Ativar</button></div>
-    </form>
-  </dialog>
-
   <script>
     const PAGES_JSON = 'https://zayandoux.github.io/pressao/pressao.json';
     const CONTENTS_API = 'https://api.github.com/repos/zayandoux/pressao/contents/pressao.json';
@@ -315,8 +299,8 @@
     let activeMonth = monthIndex(new Date());
     let activePeriod = 'month';
     let writeBusy = false;
-    let activationBusy = false;
-    let editorToken = '';
+    let loadingHistory = true;
+    const editorToken = GITHUB_TOKEN.trim();
     let monthChoices = [];
     let wheelTimer;
     let draft;
@@ -524,7 +508,7 @@
       });
       if (response.ok) return response;
       const messages = {
-        401: 'Token inválido ou expirado. Use “Ativar edição” para inserir um token válido.',
+        401: 'Token inválido ou expirado. Atualize GITHUB_TOKEN no index.html e recarregue.',
         403: 'O GitHub bloqueou a operação. Confira a permissão Contents: Read and write e as regras da branch.',
         404: 'Confira se o pressao.json está na raiz do repositório e se o token tem acesso.',
         409: 'O arquivo mudou no GitHub. Tente salvar novamente.',
@@ -554,24 +538,23 @@
     }
 
     async function loadHistory() {
+      el('add').disabled = true;
       try {
-        const response = await fetch(PAGES_JSON, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
-        if (!response.ok) throw new Error('O histórico público não está acessível.');
-        const list = validateJson(await response.json());
-        if (!editorToken) {
-          replaceRecords(list);
-          status('Histórico carregado. Ative a edição para salvar.');
+        if (editorToken) {
+          const remote = await readRemote(editorToken);
+          replaceRecords(remote.records);
+          status('Histórico carregado do GitHub.');
+          return;
         }
-      } catch {
-        if (!editorToken) status('Ative a edição para carregar o histórico pela API do GitHub.');
+        status('Configure GITHUB_TOKEN no index.html para salvar.');
+        const response = await fetch(PAGES_JSON, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+        if (response.ok) replaceRecords(validateJson(await response.json()));
+      } catch (error) {
+        if (editorToken) status(networkMessage(error), true);
+      } finally {
+        loadingHistory = false;
+        el('add').disabled = false;
       }
-    }
-
-    async function activateEditing(key) {
-      const remote = await readRemote(key);
-      editorToken = key;
-      replaceRecords(remote.records);
-      status('Edição ativa nesta aba.');
     }
 
     async function applyChange(currentDraft, item) {
@@ -644,9 +627,9 @@
     }
 
     async function commitReading(item) {
-      if (writeBusy) return;
+      if (writeBusy || loadingHistory) return;
       if (!editorToken) {
-        openAccess();
+        el('reading-error').textContent = 'Preencha GITHUB_TOKEN no index.html e abra o arquivo novamente.';
         return;
       }
       writeBusy = true;
@@ -668,13 +651,6 @@
         el('save').textContent = 'Salvar';
         writeBusy = false;
       }
-    }
-
-    function openAccess() {
-      el('access-form').reset();
-      el('access-error').textContent = '';
-      el('access').showModal();
-      el('access-token').focus();
     }
 
     function wheelSelection() {
@@ -755,34 +731,6 @@
     el('confirm-delete').addEventListener('click', () => commitReading(null));
     el('sheet').addEventListener('cancel', event => { if (writeBusy) event.preventDefault(); });
     all('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
-    el('activate-editing').addEventListener('click', openAccess);
-    el('access').addEventListener('close', () => { el('access-token').value = ''; });
-    el('access').addEventListener('cancel', event => { if (activationBusy) event.preventDefault(); });
-    el('access-form').addEventListener('submit', async event => {
-      event.preventDefault();
-      if (activationBusy) return;
-      activationBusy = true;
-      const input = el('access-token');
-      const close = el('access').querySelector('[data-close]');
-      const activate = el('activate');
-      const key = input.value.trim();
-      input.value = '';
-      el('access-error').textContent = '';
-      close.disabled = activate.disabled = input.disabled = true;
-      try {
-        await activateEditing(key);
-        el('activate-editing').textContent = 'Edição ativa';
-        el('access').close();
-        if (el('sheet').open) {
-          el('save').focus();
-        }
-      } catch (error) {
-        el('access-error').textContent = networkMessage(error);
-      } finally {
-        close.disabled = activate.disabled = input.disabled = false;
-        activationBusy = false;
-      }
-    });
 
     el('month-button').addEventListener('click', openMonths);
     el('choose-month').addEventListener('click', chooseMonth);
