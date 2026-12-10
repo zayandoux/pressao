@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "id": "6b0384e3-8e10-45d1-b648-3ffca0e9bfb8",
+    "date": "2026-12-10T15:02:59.589Z",
+    "systolic": 120,
+    "diastolic": 80,
+    "bpm": null,
+    "notes": ""
+  }
+]
